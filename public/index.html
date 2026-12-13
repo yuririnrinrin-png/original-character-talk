@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Yuri キャラクタートーク</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", "Hiragino Sans", sans-serif;
+      background: linear-gradient(135deg, #fdf6f0, #f0e6d2);
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+      color: #3b2a24;
+    }
+    #character-area {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 40%, #fffdf8, #f7e8d8);
+      min-width: 0;
+    }
+    #character-stack {
+      position: relative;
+      max-width: 92%;
+      max-height: 92vh;
+    }
+    #character-stack img {
+      display: block;
+      max-width: 100%;
+      max-height: 92vh;
+      border-radius: 24px;
+      box-shadow: 0 16px 50px rgba(90, 50, 40, 0.18);
+      opacity: 0;
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+    }
+    #character-stack img.show {
+      opacity: 1;
+    }
+    #character-stack img.sizer {
+      position: relative;
+      opacity: 0;
+      visibility: hidden;
+    }
+    #chat-area {
+      width: min(400px, 38vw);
+      background: rgba(255, 255, 255, 0.92);
+      display: flex;
+      flex-direction: column;
+      border-left: 1px solid #f0e0d4;
+    }
+    h1 {
+      margin: 0;
+      padding: 18px 20px 8px;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    #status {
+      padding: 0 20px 12px;
+      color: #8a6a5a;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .bubble {
+      max-width: 85%;
+      padding: 12px 16px;
+      border-radius: 18px;
+      line-height: 1.6;
+      word-wrap: break-word;
+      font-size: 15px;
+    }
+    .user {
+      align-self: flex-end;
+      background: #d4a017;
+      color: white;
+      border-bottom-right-radius: 4px;
+    }
+    .ai {
+      align-self: flex-start;
+      background: #f4eee8;
+      color: #3b2a24;
+      border-bottom-left-radius: 4px;
+    }
+    #controls {
+      padding: 14px 16px 16px;
+      border-top: 1px solid #f0e0d4;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .row { display: flex; gap: 8px; }
+    button, input[type="text"] {
+      padding: 12px 14px;
+      border: none;
+      border-radius: 12px;
+      font-size: 15px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    #start-btn { flex: 1; background: #c9a227; color: white; }
+    #stop-btn { background: #eee; color: #333; }
+    #text-input { flex: 1; background: #faf6f1; border: 1px solid #eadfce; }
+    #send-btn { background: #3b2a24; color: white; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <div id="character-area">
+    <div id="character-stack"></div>
+  </div>
+  <div id="chat-area">
+    <h1>Yuri</h1>
+    <div id="status">「話しかけ始める」を押して、マイクの使用を許可してください。</div>
+    <div id="messages"></div>
+    <div id="controls">
+      <div class="row">
+        <button id="start-btn">話しかけ始める</button>
+        <button id="stop-btn" disabled>終了</button>
+      </div>
+      <div class="row">
+        <input id="text-input" type="text" placeholder="文字でも話せます" disabled>
+        <button id="send-btn" disabled>送る</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const poses = {
+      listen: { closed: '/images/listen.png', half: '/images/listen-half.png', open: '/images/listen-open.png' },
+      praise: { closed: '/images/praise.png?v=2', half: '/images/praise-half.png?v=2', open: '/images/praise-open.png?v=2' },
+      think: { closed: '/images/think.png', half: '/images/think-half.png', open: '/images/think-open.png' },
+      surprise: { closed: '/images/surprise.png', half: '/images/surprise-half.png', open: '/images/surprise-open.png' },
+      explain: { closed: '/images/explain.png', half: '/images/explain-half.png', open: '/images/explain-open.png' },
+      normal: { closed: '/images/listen.png', half: '/images/listen-half.png', open: '/images/listen-open.png' },
+      smile: { closed: '/images/praise.png?v=2', half: '/images/praise-half.png?v=2', open: '/images/praise-open.png?v=2' },
+      wink: { closed: '/images/wink.png', half: '/images/wink-half.png', open: '/images/wink-open.png' },
+      laugh: { closed: '/images/laugh.png', half: '/images/laugh-half.png', open: '/images/laugh-open.png' },
+      wow: { closed: '/images/surprise.png', half: '/images/surprise-half.png', open: '/images/surprise-open.png' }
+    };
+
+    const poseAliases = {
+      normal: 'listen',
+      smile: 'praise',
+      wow: 'surprise'
+    };
+
+    let ws = null;
+    let currentPose = 'listen';
+    let micContext = null;
+    let playContext = null;
+    let micStream = null;
+    let processor = null;
+    let playTime = 0;
+    let speakingUntil = 0;
+    let mouthRaf = 0;
+    let mouthEvents = [];
+    let currentMouth = 'closed';
+    let lastMouthChangeAt = 0;
+    let lastPoseChangeAt = 0;
+    let poseLocked = false;
+    let handledToolIds = new Set();
+    let inputBuf = '';
+    let outputBuf = '';
+    let flushedInput = '';
+    let flushedOutput = '';
+    let liveAiEl = null;
+    let setupReady = false;
+    let isAnswering = false;
+    let micMuteUntil = 0;
+    let dropModelAudio = false;
+    let gotAudioThisAnswer = false;
+    let lastAudioKey = '';
+    let lastAudioAt = 0;
+
+    function setStatus(text) {
+      document.getElementById('status').textContent = text;
+    }
+
+    (function buildCharacterStack() {
+      const stack = document.getElementById('character-stack');
+      const sizer = document.createElement('img');
+      sizer.src = poses.listen.closed;
+      sizer.alt = '';
+      sizer.className = 'sizer';
+      stack.appendChild(sizer);
+      const added = new Set();
+      for (const pose of Object.keys(poses)) {
+        for (const mouth of ['closed', 'half', 'open']) {
+          const src = poses[pose][mouth];
+          const key = pose + '-' + mouth;
+          if (added.has(src + key)) continue;
+          added.add(src + key);
+          const img = document.createElement('img');
+          img.src = src;
+          img.alt = 'Yuri';
+          img.dataset.key = key;
+          if (pose === 'listen' && mouth === 'closed') img.classList.add('show');
+          stack.appendChild(img);
+        }
+      }
+    })();
+
+    function resolvePose(pose) {
+      const mapped = poseAliases[pose] || pose;
+      return poses[mapped] ? mapped : 'listen';
+    }
+
+    function showFrame(pose, mouth) {
+      pose = resolvePose(pose);
+      if (!poses[pose][mouth]) mouth = 'closed';
+      currentPose = pose;
+      currentMouth = mouth;
+      const key = pose + '-' + mouth;
+      document.querySelectorAll('#character-stack img').forEach((img) => {
+        img.classList.toggle('show', img.dataset.key === key);
+      });
+    }
+
+    function setPose(pose, mouth, force) {
+      pose = resolvePose(pose);
+      if (!force && pose !== currentPose && performance.now() - lastPoseChangeAt < 600) return;
+      if (pose !== currentPose) lastPoseChangeAt = performance.now();
+      showFrame(pose, mouth || currentMouth);
+    }
+
+    function setMouth(mouth, force) {
+      if (mouth === currentMouth) return;
+      const now = performance.now();
+      if (!force && now - lastMouthChangeAt < 70) return;
+      lastMouthChangeAt = now;
+      showFrame(currentPose, mouth);
+    }
+
+    function spokenText(text) {
+      return (text || '')
+        .split('\n')
+        .filter((line) => {
+          const t = line.trim();
+          if (!t) return false;
+          if (t.startsWith('**')) return false;
+          const hasJa = /[ぁ-んァ-ン一-龥]/.test(t);
+          const looksEnglishThought = /^[A-Za-z]/.test(t) && !hasJa;
+          return hasJa || !looksEnglishThought;
+        })
+        .join('\n')
+        .trim();
+    }
+
+    function latestClause(text) {
+      const t = spokenText(text || '');
+      const parts = t.split(/[。！？!?、]/).map((s) => s.trim()).filter(Boolean);
+      return parts[parts.length - 1] || t;
+    }
+
+    function poseFromText(text) {
+      const full = spokenText(text || '');
+      const t = latestClause(full);
+      const src = (full + ' ' + t).trim();
+      if (/ウインク|ウィンク|内緒|秘密|ふふっ/.test(src)) return 'wink';
+      if (/ハハ|わはは|大笑い|おもしろ|面白い|くすっ|笑っちゃ/.test(src)) return 'laugh';
+      if (/えっ|驚く|びっくり|うそ|わあ|わっ|きゃ|信じられ|まさか|すごい[!！]/.test(src)) return 'surprise';
+      if (/素敵|似合|うれしい|嬉しい|褒め|ほめ|いいわ|かわいい|綺麗|きれい|最高|好き|ありがとう|よろしく|こんにちは|もちろん|自信/.test(src)) {
+        return 'praise';
+      }
+      if (/考え|うーん|そうね|どうでしょう|どちら|迷/.test(src)) return 'think';
+      if (/つまり|例えば|18K|9K|買い付け|ゴールド|説明|イタリア|ティアーモ|ジュエリー|職人|デザイン|金/.test(src)) {
+        return 'explain';
+      }
+      if (/[？?]/.test(t)) return 'think';
+      if (/[！!]/.test(t)) return 'praise';
+      return 'explain';
+    }
+
+    function addMessage(text, isUser) {
+      const trimmed = (isUser ? (text || '') : spokenText(text || '')).trim();
+      if (!trimmed) return;
+      const div = document.createElement('div');
+      div.className = `bubble ${isUser ? 'user' : 'ai'}`;
+      div.textContent = trimmed;
+      document.getElementById('messages').appendChild(div);
+      document.getElementById('messages').scrollTop = 99999;
+    }
+
+    function mergeTranscript(buffer, chunk) {
+      if (!chunk) return buffer;
+      if (!buffer) return chunk;
+      if (chunk.startsWith(buffer)) return chunk;
+      if (buffer.endsWith(chunk)) return buffer;
+      return buffer + chunk;
+    }
+
+    function flushInput() {
+      const text = inputBuf.trim();
+      if (text && text !== flushedInput) {
+        addMessage(text, true);
+        flushedInput = text;
+      }
+      inputBuf = '';
+    }
+
+    function updateAiBubble(raw) {
+      const spoken = spokenText(raw);
+      if (!spoken) return;
+      if (!liveAiEl) {
+        liveAiEl = document.createElement('div');
+        liveAiEl.className = 'bubble ai';
+        document.getElementById('messages').appendChild(liveAiEl);
+      }
+      liveAiEl.textContent = spoken;
+      document.getElementById('messages').scrollTop = 99999;
+    }
+
+    function flushOutput() {
+      const text = outputBuf.trim();
+      if (text) {
+        updateAiBubble(text);
+        flushedOutput = text;
+      }
+      outputBuf = '';
+      liveAiEl = null;
+    }
+
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
+
+    function base64ToInt16(b64) {
+      const binary = atob(b64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new Int16Array(bytes.buffer);
+    }
+
+    function downsample(float32, fromRate, toRate) {
+      if (fromRate === toRate) return float32;
+      const ratio = fromRate / toRate;
+      const length = Math.round(float32.length / ratio);
+      const out = new Float32Array(length);
+      for (let i = 0; i < length; i++) out[i] = float32[Math.min(float32.length - 1, Math.floor(i * ratio))];
+      return out;
+    }
+
+    function floatTo16BitPCM(float32) {
+      const buf = new ArrayBuffer(float32.length * 2);
+      const view = new DataView(buf);
+      for (let i = 0; i < float32.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return buf;
+    }
+
+    function analyzeMouthWindow(samples) {
+      if (!samples.length) return { rms: 0, peak: 0 };
+      let sum = 0;
+      let peak = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const v = samples[i] / 32768;
+        const a = Math.abs(v);
+        if (a > peak) peak = a;
+        sum += v * v;
+      }
+      return { rms: Math.sqrt(sum / samples.length), peak };
+    }
+
+    function mouthFromEnergy(rms, peak, env, prevMouth, holdCount) {
+      const rel = rms / Math.max(env, 0.006);
+      const silent = rms < 0.003 && peak < 0.012;
+      let mouth;
+      if (silent) {
+        mouth = prevMouth === 'open' ? 'half' : 'closed';
+      } else if (rel > 0.48 || peak > 0.045) {
+        mouth = 'open';
+      } else {
+        mouth = 'half';
+      }
+      if (!silent && mouth === prevMouth && holdCount >= 2) {
+        mouth = prevMouth === 'open' ? 'half' : 'open';
+      }
+      return mouth;
+    }
+
+    function ensurePlayContext() {
+      if (!playContext) {
+        playContext = new AudioContext({ sampleRate: 24000 });
+        playTime = playContext.currentTime;
+      }
+      if (playContext.state === 'suspended') playContext.resume();
+    }
+
+    function startMouthLoop() {
+      if (mouthRaf) return;
+      const tick = () => {
+        if (!playContext) {
+          setMouth('closed', true);
+          mouthRaf = 0;
+          return;
+        }
+        const now = playContext.currentTime;
+        if (now > speakingUntil) {
+          setMouth('closed', true);
+          mouthRaf = 0;
+          return;
+        }
+        let mouth = 'closed';
+        for (let i = mouthEvents.length - 1; i >= 0; i--) {
+          const ev = mouthEvents[i];
+          if (now >= ev.t && now < ev.end) {
+            mouth = ev.mouth;
+            break;
+          }
+        }
+        if (mouth === 'closed' && now < speakingUntil - 0.16) mouth = 'half';
+        setMouth(mouth);
+        mouthRaf = requestAnimationFrame(tick);
+      };
+      mouthRaf = requestAnimationFrame(tick);
+    }
+
+    function audioChunkKey(int16) {
+      if (!int16.length) return '0';
+      const mid = int16[Math.floor(int16.length / 2)] || 0;
+      return int16.length + ':' + int16[0] + ':' + mid + ':' + int16[int16.length - 1];
+    }
+
+    function playPcm(int16) {
+      const key = audioChunkKey(int16);
+      const now = performance.now();
+      if (key === lastAudioKey && now - lastAudioAt < 500) return;
+      lastAudioKey = key;
+      lastAudioAt = now;
+      ensurePlayContext();
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768;
+      const buffer = playContext.createBuffer(1, float32.length, 24000);
+      buffer.getChannelData(0).set(float32);
+      const source = playContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(playContext.destination);
+      const startAt = Math.max(playContext.currentTime + 0.02, playTime);
+      source.start(startAt);
+      playTime = startAt + buffer.duration;
+      speakingUntil = playTime + 0.35;
+      const windowSize = Math.max(240, Math.floor(24000 * 0.05));
+      const hop = Math.max(160, Math.floor(24000 * 0.04));
+      const windows = [];
+      let env = 0.008;
+      for (let i = 0; i < int16.length; i += hop) {
+        const slice = int16.subarray(i, Math.min(int16.length, i + windowSize));
+        const stats = analyzeMouthWindow(slice);
+        env = Math.max(env, stats.rms);
+        windows.push({ i, stats });
+      }
+      let prevMouth = currentMouth === 'closed' ? 'half' : currentMouth;
+      let holdCount = 0;
+      for (const w of windows) {
+        const mouth = mouthFromEnergy(w.stats.rms, w.stats.peak, env, prevMouth, holdCount);
+        holdCount = mouth === prevMouth ? holdCount + 1 : 0;
+        prevMouth = mouth;
+        const t = startAt + w.i / 24000;
+        const end = startAt + Math.min(int16.length, w.i + hop) / 24000;
+        mouthEvents.push({ t, end, mouth });
+      }
+      if (mouthEvents.length > 220) mouthEvents.splice(0, mouthEvents.length - 220);
+      startMouthLoop();
+    }
+
+    function stopPlayback() {
+      speakingUntil = 0;
+      mouthEvents = [];
+      if (mouthRaf) {
+        cancelAnimationFrame(mouthRaf);
+        mouthRaf = 0;
+      }
+      if (playContext) {
+        playContext.close();
+        playContext = null;
+      }
+      setMouth('closed', true);
+    }
+
+    function sendJson(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+    }
+
+    async function parseWsData(data) {
+      if (typeof data === 'string') return JSON.parse(data);
+      const text = await (data.text ? data.text() : new Response(data).text());
+      return JSON.parse(text);
+    }
+
+    function poseFromArgs(args) {
+      if (!args) return 'listen';
+      if (typeof args === 'string') {
+        try { args = JSON.parse(args); } catch { return 'listen'; }
+      }
+      return resolvePose(args.pose || args.Pose || 'listen');
+    }
+
+    function handleToolCall(toolCall) {
+      const calls = toolCall.functionCalls || toolCall.function_calls || [];
+      const responses = [];
+      for (const call of calls) {
+        const id = call.id || call.name + JSON.stringify(call.args || {});
+        if (handledToolIds.has(id)) continue;
+        handledToolIds.add(id);
+        if (call.name === 'set_pose' || call.name === 'setPose') {
+          poseLocked = true;
+          setPose(poseFromArgs(call.args || call.arguments), currentMouth, true);
+        }
+        responses.push({
+          id: call.id,
+          name: call.name,
+          response: { result: 'ok' }
+        });
+      }
+      if (responses.length) {
+        sendJson({ toolResponse: { functionResponses: responses } });
+      }
+    }
+
+    function playAudioPart(part) {
+      if (dropModelAudio) return false;
+      const inline = part.inlineData || part.inline_data;
+      if (!inline?.data) return false;
+      const mime = inline.mimeType || inline.mime_type || '';
+      if (mime && !mime.startsWith('audio')) return false;
+      playPcm(base64ToInt16(inline.data));
+      gotAudioThisAnswer = true;
+      return true;
+    }
+
+    function muteMicUntilPlaybackEnds() {
+      let extra = 800;
+      if (playContext) {
+        extra += Math.max(0, speakingUntil - playContext.currentTime) * 1000;
+      }
+      micMuteUntil = Math.max(micMuteUntil, performance.now() + extra);
+    }
+
+    function allowNextAnswer() {
+      dropModelAudio = false;
+      gotAudioThisAnswer = false;
+    }
+
+    async function handleMessage(event) {
+      try {
+        const msg = await parseWsData(event.data);
+        if (msg.setupComplete) {
+          setupReady = true;
+          setStatus('接続できました。Yuri に話しかけてください。イヤホンがあると声が混ざりにくいです。');
+          setTimeout(() => {
+            startMic().catch((err) => {
+              console.error(err);
+              setStatus('マイクが使えません。下の文字入力でも話せます。');
+            });
+          }, 400);
+        }
+        const toolCall = msg.toolCall || msg.tool_call;
+        if (toolCall) handleToolCall(toolCall);
+        const content = msg.serverContent || msg.server_content;
+        if (!content) return;
+        if (content.interrupted) {
+          stopPlayback();
+          isAnswering = false;
+          poseLocked = false;
+          allowNextAnswer();
+          setPose('listen', 'closed', true);
+          return;
+        }
+        const inText = content.inputTranscription?.text || content.input_transcription?.text;
+        const outText = content.outputTranscription?.text || content.output_transcription?.text;
+        if (inText) {
+          inputBuf = mergeTranscript(inputBuf, inText);
+          if (!isAnswering) {
+            allowNextAnswer();
+            setPose('listen', 'closed', true);
+          }
+        }
+        if (outText) {
+          isAnswering = true;
+          if (inputBuf) flushInput();
+          outputBuf = mergeTranscript(outputBuf, outText);
+          updateAiBubble(outputBuf);
+          setPose(poseFromText(outputBuf), currentMouth);
+        }
+        const parts = content.modelTurn?.parts || content.model_turn?.parts || [];
+        if (parts.length) {
+          isAnswering = true;
+          if (inputBuf) flushInput();
+          for (const part of parts) {
+            if (part.thought) continue;
+            if (part.text) {
+              outputBuf = mergeTranscript(outputBuf, part.text);
+              updateAiBubble(outputBuf);
+              setPose(poseFromText(outputBuf), currentMouth);
+            }
+            if (part.functionCall || part.function_call) {
+              handleToolCall({ functionCalls: [part.functionCall || part.function_call] });
+            }
+          }
+          for (const part of parts) {
+            if (part.thought) continue;
+            playAudioPart(part);
+          }
+        }
+        if (content.turnComplete || content.turn_complete) {
+          flushInput();
+          flushOutput();
+          poseLocked = false;
+          isAnswering = false;
+          if (gotAudioThisAnswer) dropModelAudio = true;
+          gotAudioThisAnswer = false;
+          muteMicUntilPlaybackEnds();
+          setPose('listen', 'closed', true);
+          setStatus('話してください。');
+        }
+      } catch (err) {
+        console.error('Live message error', err);
+      }
+    }
+
+    async function startMic() {
+      if (micStream) return;
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true }
+      });
+      micContext = new AudioContext({ sampleRate: 16000 });
+      const source = micContext.createMediaStreamSource(micStream);
+      processor = micContext.createScriptProcessor(4096, 1, 1);
+      const silent = micContext.createGain();
+      silent.gain.value = 0;
+      source.connect(processor);
+      processor.connect(silent);
+      silent.connect(micContext.destination);
+      processor.onaudioprocess = (e) => {
+        if (!ws || ws.readyState !== WebSocket.OPEN || !setupReady) return;
+        if (isAnswering || performance.now() < micMuteUntil) return;
+        if (playContext && playContext.currentTime < speakingUntil) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const resampled = downsample(input, micContext.sampleRate, 16000);
+        const pcm = floatTo16BitPCM(resampled);
+        sendJson({
+          realtimeInput: {
+            audio: {
+              data: arrayBufferToBase64(pcm),
+              mimeType: 'audio/pcm;rate=16000'
+            }
+          }
+        });
+      };
+    }
+
+    function stopMic() {
+      if (processor) processor.disconnect();
+      if (micContext) micContext.close();
+      if (micStream) micStream.getTracks().forEach((t) => t.stop());
+      processor = null;
+      micContext = null;
+      micStream = null;
+    }
+
+    function setConnected(on) {
+      document.getElementById('start-btn').disabled = on;
+      document.getElementById('stop-btn').disabled = !on;
+      document.getElementById('text-input').disabled = !on;
+      document.getElementById('send-btn').disabled = !on;
+    }
+
+    async function startSession() {
+      if (ws) {
+        ws.onclose = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        try { ws.close(); } catch (e) {}
+        ws = null;
+      }
+      stopMic();
+      stopPlayback();
+      setStatus('接続中です…');
+      setConnected(true);
+      setupReady = false;
+      isAnswering = false;
+      micMuteUntil = 0;
+      poseLocked = false;
+      allowNextAnswer();
+      lastAudioKey = '';
+      handledToolIds = new Set();
+      inputBuf = '';
+      outputBuf = '';
+      flushedInput = '';
+      flushedOutput = '';
+      liveAiEl = null;
+
+      try {
+        const tokenRes = await fetch('/api/token');
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok || !tokenData.token) {
+          throw new Error(tokenData.error || '一時トークンを取得できませんでした');
+        }
+
+        const setupRes = await fetch('/api/setup?model=' + encodeURIComponent(tokenData.model));
+        const setup = await setupRes.json();
+
+        const wsUrl =
+          'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=' +
+          encodeURIComponent(tokenData.token);
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+          sendJson({ setup });
+          setStatus('準備しています…');
+        };
+
+        ws.onmessage = handleMessage;
+        ws.onerror = () => setStatus('接続でエラーが起きました。');
+        const socket = ws;
+        ws.onclose = (e) => {
+          if (ws !== socket) return;
+          stopMic();
+          stopPlayback();
+          setConnected(false);
+          setStatus(e.reason ? `切断されました（${e.reason}）` : '切断されました。「話しかけ始める」で再開できます。');
+        };
+      } catch (err) {
+        console.error(err);
+        setConnected(false);
+        setStatus(err.message || '接続に失敗しました');
+      }
+    }
+
+    function stopSession() {
+      if (ws) ws.close();
+      stopMic();
+      stopPlayback();
+      setConnected(false);
+      setStatus('終了しました。');
+    }
+
+    function sendText() {
+      const input = document.getElementById('text-input');
+      const text = input.value.trim();
+      if (!text) return;
+      addMessage(text, true);
+      flushedInput = text;
+      input.value = '';
+      allowNextAnswer();
+      isAnswering = true;
+      micMuteUntil = performance.now() + 1500;
+      sendJson({ realtimeInput: { text } });
+    }
+
+    document.getElementById('start-btn').onclick = startSession;
+    document.getElementById('stop-btn').onclick = stopSession;
+    document.getElementById('send-btn').onclick = sendText;
+    document.getElementById('text-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendText();
+    });
+    showFrame('listen', 'closed');
+  </script>
+</body>
+</html>
