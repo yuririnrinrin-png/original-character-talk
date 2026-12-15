@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "api/token.js": {
+      "includeFiles": "character.md"
+    },
+    "api/setup.js": {
+      "includeFiles": "character.md"
+    }
+  }
+}
