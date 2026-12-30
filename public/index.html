@@ -188,6 +188,7 @@
     let pendingHistory = [];
     let savingMemory = false;
     let endingSession = false;
+    let toolChain = Promise.resolve();
 
     function setStatus(text) {
       document.getElementById('status').textContent = text;
@@ -530,21 +531,70 @@
       return resolvePose(args.pose || args.Pose || 'listen');
     }
 
+    function parseToolArgs(call) {
+      let args = call.args || call.arguments || {};
+      if (typeof args === 'string') {
+        try { args = JSON.parse(args); } catch { args = {}; }
+      }
+      return args && typeof args === 'object' ? args : {};
+    }
+
+    function isPoseTool(name) {
+      return name === 'set_pose' || name === 'setPose';
+    }
+
+    async function runServerTool(name, args) {
+      const toolRes = await fetch('/api/tool', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          args,
+          turns: sessionTurns.slice()
+        })
+      });
+      const toolData = await toolRes.json().catch(() => ({}));
+      if (toolData.result) return toolData.result;
+      return { error: toolData.error || '道具を実行できませんでした' };
+    }
+
     function handleToolCall(toolCall) {
-      const calls = toolCall.functionCalls || toolCall.function_calls || [];
+      const run = toolChain.then(() => handleToolCallNow(toolCall));
+      toolChain = run.catch(() => {});
+      return run;
+    }
+
+    async function handleToolCallNow(toolCall) {
+      const calls = [...(toolCall.functionCalls || toolCall.function_calls || [])];
+      calls.sort((a, b) => Number(isPoseTool(a.name)) - Number(isPoseTool(b.name)));
       const responses = [];
       for (const call of calls) {
-        const id = call.id || call.name + JSON.stringify(call.args || {});
+        const id = call.id || call.name + JSON.stringify(call.args || call.arguments || {});
         if (handledToolIds.has(id)) continue;
         handledToolIds.add(id);
-        if (call.name === 'set_pose' || call.name === 'setPose') {
+        const args = parseToolArgs(call);
+        if (isPoseTool(call.name)) {
           poseLocked = true;
-          setPose(poseFromArgs(call.args || call.arguments), currentMouth, true);
+          setPose(poseFromArgs(args), currentMouth, true);
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: { result: 'ok' }
+          });
+          continue;
+        }
+        setStatus('調べています…');
+        isAnswering = true;
+        let result;
+        try {
+          result = await runServerTool(call.name, args);
+        } catch (err) {
+          result = { error: err.message || '道具を実行できませんでした' };
         }
         responses.push({
           id: call.id,
           name: call.name,
-          response: { result: 'ok' }
+          response: result
         });
       }
       if (responses.length) {
@@ -602,7 +652,7 @@
           }, 400);
         }
         const toolCall = msg.toolCall || msg.tool_call;
-        if (toolCall) handleToolCall(toolCall);
+        if (toolCall) await handleToolCall(toolCall);
         const content = msg.serverContent || msg.server_content;
         if (!content) return;
         if (content.interrupted) {
@@ -641,7 +691,7 @@
               setPose(poseFromText(outputBuf), currentMouth);
             }
             if (part.functionCall || part.function_call) {
-              handleToolCall({ functionCalls: [part.functionCall || part.function_call] });
+              await handleToolCall({ functionCalls: [part.functionCall || part.function_call] });
             }
           }
           for (const part of parts) {
@@ -739,6 +789,7 @@
       sessionTurns = [];
       pendingHistory = [];
       endingSession = false;
+      toolChain = Promise.resolve();
 
       try {
         const tokenRes = await fetch('/api/token');

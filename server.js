@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { LIVE_MODELS, buildSetup, mintTalkToken } = require('./lib/gemini-live');
 const { loadTalkMemory, saveTurns } = require('./lib/memory');
+const { runTool } = require('./lib/tools');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -51,6 +52,19 @@ app.get('/api/setup', async (req, res) => {
     );
   } catch (err) {
     res.status(500).json({ error: err.message || '会話の準備に失敗しました' });
+  }
+});
+
+app.post('/api/tool', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '');
+    const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
+    const turns = Array.isArray(req.body?.turns) ? req.body.turns : [];
+    const out = await runTool(name, args, { turns });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
+  } catch (err) {
+    res.status(500).json({ ok: false, result: { error: err.message || '道具の実行に失敗しました' } });
   }
 });
 
