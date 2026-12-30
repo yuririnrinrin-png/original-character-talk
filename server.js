@@ -3,6 +3,7 @@ const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const { LIVE_MODELS, buildSetup, mintTalkToken } = require('./lib/gemini-live');
+const { loadTalkMemory, saveTurns } = require('./lib/memory');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -17,9 +18,13 @@ app.get('/api/token', async (req, res) => {
   }
 
   try {
-    const data = await mintTalkToken(apiKey);
+    const talkMemory = await loadTalkMemory();
+    const data = await mintTalkToken(apiKey, {
+      hasHistory: talkMemory.hasHistory,
+      memoryText: talkMemory.memoryText
+    });
     res.setHeader('Cache-Control', 'no-store');
-    res.json(data);
+    res.json({ ...data, history: talkMemory.history });
   } catch (err) {
     res.status(500).json({
       error: err.message || '一時トークンの取得に失敗しました',
@@ -33,10 +38,31 @@ app.get('/character.md', (req, res) => {
   res.type('text/plain').send(content);
 });
 
-app.get('/api/setup', (req, res) => {
+app.get('/api/setup', async (req, res) => {
   const model = req.query.model || LIVE_MODELS[0];
-  res.setHeader('Cache-Control', 'no-store');
-  res.json(buildSetup(model));
+  try {
+    const talkMemory = await loadTalkMemory();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(
+      buildSetup(model, {
+        hasHistory: talkMemory.hasHistory,
+        memoryText: talkMemory.memoryText
+      })
+    );
+  } catch (err) {
+    res.status(500).json({ error: err.message || '会話の準備に失敗しました' });
+  }
+});
+
+app.post('/api/memory', async (req, res) => {
+  try {
+    const turns = Array.isArray(req.body?.turns) ? req.body.turns : [];
+    const out = await saveTurns(process.env.GEMINI_API_KEY, turns);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
+  } catch (err) {
+    res.status(500).json({ error: err.message || '記憶の保存に失敗しました' });
+  }
 });
 
 if (require.main === module) {

@@ -5,6 +5,9 @@
     },
     "api/setup.js": {
       "includeFiles": "character.md"
+    },
+    "api/memory.js": {
+      "includeFiles": "character.md"
     }
   }
 }

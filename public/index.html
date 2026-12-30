@@ -184,6 +184,10 @@
     let gotAudioThisAnswer = false;
     let lastAudioKey = '';
     let lastAudioAt = 0;
+    let sessionTurns = [];
+    let pendingHistory = [];
+    let savingMemory = false;
+    let endingSession = false;
 
     function setStatus(text) {
       document.getElementById('status').textContent = text;
@@ -292,6 +296,11 @@
       div.textContent = trimmed;
       document.getElementById('messages').appendChild(div);
       document.getElementById('messages').scrollTop = 99999;
+      sessionTurns.push({
+        role: isUser ? 'user' : 'model',
+        text: trimmed,
+        at: new Date().toISOString()
+      });
     }
 
     function mergeTranscript(buffer, chunk) {
@@ -328,6 +337,14 @@
       if (text) {
         updateAiBubble(text);
         flushedOutput = text;
+        const spoken = spokenText(text);
+        if (spoken) {
+          sessionTurns.push({
+            role: 'model',
+            text: spoken,
+            at: new Date().toISOString()
+          });
+        }
       }
       outputBuf = '';
       liveAiEl = null;
@@ -564,6 +581,18 @@
         const msg = await parseWsData(event.data);
         if (msg.setupComplete) {
           setupReady = true;
+          if (pendingHistory.length) {
+            sendJson({
+              clientContent: {
+                turns: pendingHistory.map((turn) => ({
+                  role: turn.role,
+                  parts: [{ text: turn.text }]
+                })),
+                turnComplete: false
+              }
+            });
+            pendingHistory = [];
+          }
           setStatus('接続できました。Yuri に話しかけてください。イヤホンがあると声が混ざりにくいです。');
           setTimeout(() => {
             startMic().catch((err) => {
@@ -707,6 +736,9 @@
       flushedInput = '';
       flushedOutput = '';
       liveAiEl = null;
+      sessionTurns = [];
+      pendingHistory = [];
+      endingSession = false;
 
       try {
         const tokenRes = await fetch('/api/token');
@@ -714,6 +746,7 @@
         if (!tokenRes.ok || !tokenData.token) {
           throw new Error(tokenData.error || '一時トークンを取得できませんでした');
         }
+        pendingHistory = Array.isArray(tokenData.history) ? tokenData.history : [];
 
         const setupRes = await fetch('/api/setup?model=' + encodeURIComponent(tokenData.model));
         const setup = await setupRes.json();
@@ -733,9 +766,15 @@
         const socket = ws;
         ws.onclose = (e) => {
           if (ws !== socket) return;
+          saveMemory();
           stopMic();
           stopPlayback();
           setConnected(false);
+          if (endingSession) {
+            setStatus('終了しました。');
+            endingSession = false;
+            return;
+          }
           setStatus(e.reason ? `切断されました（${e.reason}）` : '切断されました。「話しかけ始める」で再開できます。');
         };
       } catch (err) {
@@ -745,7 +784,36 @@
       }
     }
 
-    function stopSession() {
+    async function saveMemory() {
+      if (savingMemory || !sessionTurns.length) return;
+      savingMemory = true;
+      const turns = sessionTurns.slice();
+      sessionTurns = [];
+      try {
+        setStatus('会話をまとめています…');
+        const res = await fetch('/api/memory', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ turns }),
+          keepalive: true
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || '記憶の保存に失敗しました');
+        }
+      } catch (err) {
+        console.error(err);
+        sessionTurns = turns.concat(sessionTurns);
+      } finally {
+        savingMemory = false;
+      }
+    }
+
+    async function stopSession() {
+      endingSession = true;
+      flushInput();
+      flushOutput();
+      await saveMemory();
       if (ws) ws.close();
       stopMic();
       stopPlayback();
