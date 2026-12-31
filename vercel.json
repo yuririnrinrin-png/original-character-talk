@@ -10,7 +10,7 @@
       "includeFiles": "character.md"
     },
     "api/tool.js": {
-      "includeFiles": "character.md"
+      "includeFiles": "{character.md,data/catalog.json}"
     }
   }
 }
