@@ -235,6 +235,7 @@
     let savingMemory = false;
     let endingSession = false;
     let toolChain = Promise.resolve();
+    let lastSearchItems = [];
 
     function setStatus(text) {
       document.getElementById('status').textContent = text;
@@ -742,8 +743,11 @@
           });
           continue;
         }
-        setStatus('調べています…');
+        setStatus(call.name === 'add_wishlist' || call.name === 'list_wishlist' ? '覚えています…' : '調べています…');
         isAnswering = true;
+        if (call.name === 'add_wishlist' && !args.id && !args.sku && !args.name && lastSearchItems.length === 1) {
+          args.id = lastSearchItems[0].id || lastSearchItems[0].sku;
+        }
         let result;
         try {
           result = await runServerTool(call.name, args);
@@ -751,6 +755,7 @@
           result = { error: err.message || '道具を実行できませんでした' };
         }
         if (call.name === 'search_products' && Array.isArray(result.items)) {
+          lastSearchItems = result.items;
           showProductCards(result.items);
         }
         responses.push({
@@ -953,6 +958,7 @@
       pendingHistory = [];
       endingSession = false;
       toolChain = Promise.resolve();
+      lastSearchItems = [];
 
       try {
         const tokenRes = await fetch('/api/token');
