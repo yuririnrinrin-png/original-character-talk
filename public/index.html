@@ -754,8 +754,8 @@
         } catch (err) {
           result = { error: err.message || '道具を実行できませんでした' };
         }
-        if (call.name === 'search_products' && Array.isArray(result.items)) {
-          lastSearchItems = result.items;
+        if ((call.name === 'search_products' || call.name === 'list_wishlist') && Array.isArray(result.items)) {
+          if (call.name === 'search_products') lastSearchItems = result.items;
           showProductCards(result.items);
         }
         responses.push({
